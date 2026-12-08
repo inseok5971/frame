@@ -4540,7 +4540,13 @@ function extractCoreKeywords(raw) {
 // ================= REALTIME CRAWLER SERVER STATE & INTEGRATION (방식 B) =================
 let isCrawlerServerOnline = false;
 
-// 실시간 크롤러 서버 상태 체크 (로컬 개발 환경: localhost:5050 / 배포 환경: AI 클라우드 인덱스 모드)
+// 실시간 크롤러 서버 베이스 URL (로컬 개발: localhost:5050 / 배포: Render에 올려둔 실제 크롤러 서버)
+const CRAWLER_SERVER_BASE = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+  ? 'http://localhost:5050'
+  : 'https://frame-crawler.onrender.com';
+const CRAWLER_SERVER_IS_LOCAL = CRAWLER_SERVER_BASE.includes('localhost');
+
+// 실시간 크롤러 서버 상태 체크 (로컬/배포 모두 실제 서버에 health check)
 async function checkCrawlerServerHealth(showToast = false) {
   const badge = document.getElementById('crawlerServerStatusBadge');
   const dot = document.getElementById('crawlerServerStatusDot');
@@ -4548,50 +4554,34 @@ async function checkCrawlerServerHealth(showToast = false) {
   const modalBadge = document.getElementById('crawlerModalBadge');
   const testBox = document.getElementById('crawlerServerTestResult');
 
-  const isLocalEnv = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-
-  if (!isLocalEnv) {
-    // Cloud / Production mode on GitHub Pages
-    isCrawlerServerOnline = true;
-    if (dot) dot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse';
-    if (text) text.innerText = 'AI 클라우드 엔진';
-    if (badge) {
-      badge.className = 'cursor-pointer text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center gap-1.5 transition';
-    }
-    if (modalBadge) {
-      modalBadge.className = 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-mono';
-      modalBadge.innerText = 'AI 클라우드 인덱스 연동됨';
-    }
-    if (testBox) {
-      testBox.className = 'p-3.5 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-800 text-xs leading-relaxed';
-      testBox.innerHTML = '<strong>✨ FRAME AI 클라우드 작례 분석 엔진 정상 가동!</strong><br><span class="text-[11px] text-emerald-700">Flickr Live 고해상도 출사 사진 및 기종별 광학 데이터베이스가 상시 연동되어 있습니다.</span>';
-    }
-    return true;
-  }
+  // Render 무료 플랜은 비활성 시 슬립 상태라 첫 요청이 최대 50초 넘게 걸릴 수 있음
+  const timeoutMs = CRAWLER_SERVER_IS_LOCAL ? 1200 : 15000;
 
   try {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 1200);
-    const res = await fetch('http://localhost:5050/api/health', { signal: controller.signal });
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+    const res = await fetch(`${CRAWLER_SERVER_BASE}/api/health`, { signal: controller.signal });
     clearTimeout(timeoutId);
 
     if (res.ok) {
       isCrawlerServerOnline = true;
       if (dot) dot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse';
-      if (text) text.innerText = '로컬 크롤러 가속 ON';
+      if (text) text.innerText = CRAWLER_SERVER_IS_LOCAL ? '로컬 크롤러 가속 ON' : 'AI 클라우드 엔진';
       if (badge) {
         badge.className = 'cursor-pointer text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center gap-1.5 transition hover:bg-emerald-100';
       }
       if (modalBadge) {
         modalBadge.className = 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-mono';
-        modalBadge.innerText = '서버 가동 중 (localhost:5050)';
+        modalBadge.innerText = CRAWLER_SERVER_IS_LOCAL ? '서버 가동 중 (localhost:5050)' : '서버 가동 중 (Render 클라우드)';
       }
       if (testBox) {
         testBox.className = 'p-3.5 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-800 text-xs leading-relaxed';
-        testBox.innerHTML = '<strong>✅ 로컬 크롤러 가속 서버 정상 연결!</strong><br><span class="text-[11px] text-emerald-700">Flickr, Lomography, YouTube, Naver Blog 실시간 크롤링이 준비되었습니다.</span>';
+        testBox.innerHTML = CRAWLER_SERVER_IS_LOCAL
+          ? '<strong>✅ 로컬 크롤러 가속 서버 정상 연결!</strong><br><span class="text-[11px] text-emerald-700">Flickr, Lomography, YouTube, Naver Blog 실시간 크롤링이 준비되었습니다.</span>'
+          : '<strong>✨ FRAME AI 클라우드 작례 분석 엔진 정상 가동!</strong><br><span class="text-[11px] text-emerald-700">Flickr, YouTube, Naver Blog 실시간 크롤링이 클라우드 서버를 통해 상시 연동되어 있습니다.</span>';
       }
       if (showToast && typeof showFrameToast === 'function') {
-        showFrameToast('실시간 크롤러 서버가 정상 작동 중입니다! (포트 5050)', 'success');
+        showFrameToast('실시간 크롤러 서버가 정상 작동 중입니다!', 'success');
       }
       return true;
     }
@@ -5846,30 +5836,28 @@ async function executeAiSampleSearch(customQuery) {
   `;
   if (window.lucide) lucide.createIcons();
 
-  // 1. 로컬 환경인 경우에만 로컬 파이썬 서버 호출 시도 (HTTPS 배포 환경 Mixed Content 및 3.5초 지연 방지)
-  const isLocalEnv = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+  // 1. 실시간 크롤러 서버 호출 시도 (로컬: localhost:5050, 배포: Render 크롤러 서버)
   let crawlerData = null;
-  if (isLocalEnv) {
-    try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 1200);
-      const res = await fetch(`http://localhost:5050/api/search?q=${encodeURIComponent(query)}`, {
-        signal: controller.signal
-      });
-      clearTimeout(timeoutId);
+  try {
+    const timeoutMs = CRAWLER_SERVER_IS_LOCAL ? 1200 : 15000;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+    const res = await fetch(`${CRAWLER_SERVER_BASE}/api/search?q=${encodeURIComponent(query)}`, {
+      signal: controller.signal
+    });
+    clearTimeout(timeoutId);
 
-      if (res.ok) {
-        const json = await res.json();
-        if (json && json.success && json.photos && json.photos.length > 0) {
-          crawlerData = json;
-          isCrawlerServerOnline = true;
-          checkCrawlerServerHealth(false);
-        }
+    if (res.ok) {
+      const json = await res.json();
+      if (json && json.success && json.photos && json.photos.length > 0) {
+        crawlerData = json;
+        isCrawlerServerOnline = true;
+        checkCrawlerServerHealth(false);
       }
-    } catch (err) {
-      isCrawlerServerOnline = false;
-      checkCrawlerServerHealth(false);
     }
+  } catch (err) {
+    isCrawlerServerOnline = false;
+    checkCrawlerServerHealth(false);
   }
 
   // 2. 실시간 작례 사진 수집 (서버가 켜져 있으면 서버 데이터, 꺼져 있으면 브라우저 직통 Flickr Live)
