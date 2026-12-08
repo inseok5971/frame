@@ -2,8 +2,8 @@ name: Supabase 24/7 Keep-Alive
 
 on:
   schedule:
-    # Runs every 2 days at 00:00 UTC (well within the 7-day inactivity window)
-    - cron: '0 0 */2 * *'
+    # Runs daily at 00:00 UTC (tighter margin than the 7-day inactivity window)
+    - cron: '0 0 * * *'
   workflow_dispatch: # Allows manual trigger from GitHub Actions tab
 
 jobs:
@@ -16,12 +16,16 @@ jobs:
           RESPONSE=$(curl -s -w "\nHTTP_STATUS:%{http_code}" \
             -H "apikey: sb_publishable_iD4nbmFm3Ovzbm1lQlH_NQ_zWVUCFJW" \
             -H "Authorization: Bearer sb_publishable_iD4nbmFm3Ovzbm1lQlH_NQ_zWVUCFJW" \
-            "https://uzmgwtucqyuhoyjwzdkw.supabase.co/rest/v1/products?select=id&limit=1")
-          
+            "https://uzmgwtucqyuhoyjwzdkw.supabase.co/rest/v1/products?select=id&limit=1") || true
+
           echo "Database Query Response:"
           echo "$RESPONSE"
-          
+
           # Also ping Auth endpoint
           curl -s -o /dev/null -w "Auth Health Code: %{http_code}\n" \
             -H "apikey: sb_publishable_iD4nbmFm3Ovzbm1lQlH_NQ_zWVUCFJW" \
             "https://uzmgwtucqyuhoyjwzdkw.supabase.co/auth/v1/health" || true
+
+          # Never fail the job on a transient DNS/network error (e.g. project was
+          # paused and is still waking up) — this is a best-effort ping, not a check.
+          exit 0

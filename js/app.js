@@ -4602,6 +4602,56 @@ async function checkCrawlerServerHealth(showToast = false) {
   return false;
 }
 
+// AI 매물 설명 자동 생성 (실제 Anthropic Claude API 호출, 매물 등록 폼에서 사용)
+async function generateProductDescriptionWithAI() {
+  const btn = document.getElementById('aiDescriptionBtn');
+  const descBox = document.getElementById('regDescription');
+  const title = document.getElementById('regTitle')?.value?.trim();
+  const brand = document.getElementById('regBrand')?.value?.trim();
+  const price = document.getElementById('regPrice')?.value?.trim();
+  const category = document.querySelector('input[name="regCategory"]:checked')?.value || 'camera';
+
+  if (!title || !brand || !price) {
+    showToast('모델명, 브랜드, 가격을 먼저 입력해주세요.', 'error');
+    return;
+  }
+
+  const originalBtnHtml = btn ? btn.innerHTML : '';
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = '<span class="inline-block w-3 h-3 border-2 border-emerald-700 border-t-transparent rounded-full animate-spin"></span> AI 작성 중...';
+  }
+
+  try {
+    const timeoutMs = CRAWLER_SERVER_IS_LOCAL ? 5000 : 20000;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+    const res = await fetch(`${CRAWLER_SERVER_BASE}/api/generate-description`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title, brand, price, category, condition: 'A급 (일반 중고 사용감)' }),
+      signal: controller.signal
+    });
+    clearTimeout(timeoutId);
+
+    const json = await res.json();
+    if (res.ok && json.success && json.description) {
+      if (descBox) descBox.value = json.description;
+      showToast('AI가 매물 설명을 작성했습니다. 내용을 확인 후 수정해보세요!', 'success');
+    } else {
+      showToast(`AI 설명 생성 실패: ${json.error || '서버에 AI 키가 설정되지 않았습니다.'}`, 'error');
+    }
+  } catch (err) {
+    showToast('AI 서버에 연결할 수 없습니다. 잠시 후 다시 시도해주세요.', 'error');
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = originalBtnHtml;
+      if (window.lucide) lucide.createIcons();
+    }
+  }
+}
+
 function openCrawlerServerModal() {
   const modal = document.getElementById('crawlerServerModal');
   if (modal) {

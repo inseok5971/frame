@@ -11,6 +11,7 @@ import re
 import html
 import urllib.request
 import urllib.parse
+import urllib.error
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from socketserver import ThreadingMixIn
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -374,6 +375,64 @@ def generate_optical_brief(query):
     }
 
 
+ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+ANTHROPIC_MODEL = os.environ.get("ANTHROPIC_MODEL", "claude-3-5-haiku-20241022")
+
+
+def generate_ai_description(brand, title, category, condition, price):
+    """
+    Calls the real Anthropic Messages API to write a listing description from the
+    seller's form fields. Requires ANTHROPIC_API_KEY to be set on the server —
+    if it isn't, this returns an explicit error instead of a canned fallback string,
+    so the UI never silently shows fake "AI-generated" text.
+    """
+    if not ANTHROPIC_API_KEY:
+        return {"success": False, "error": "ANTHROPIC_API_KEY not configured on server"}
+
+    price_text = f"{int(price):,}원" if str(price).strip().isdigit() else str(price)
+    user_prompt = (
+        "당신은 카메라/렌즈 중고거래 플랫폼 'FRAME'의 매물 설명 작성 도우미입니다. "
+        "아래 매물 정보를 바탕으로, 실제 판매자가 쓴 것처럼 자연스럽고 신뢰가 가는 "
+        "한국어 상세 설명을 3~5문장으로 작성하세요. 과장이나 거짓 정보 없이, "
+        "사용감/구성품/거래 방식에 대한 일반적인 안내를 포함하세요. 설명 본문만 출력하고 "
+        "다른 설명이나 따옴표는 붙이지 마세요.\n\n"
+        f"브랜드: {brand}\n모델명: {title}\n카테고리: {category}\n"
+        f"상태 등급: {condition}\n판매가: {price_text}"
+    )
+
+    payload = json.dumps({
+        "model": ANTHROPIC_MODEL,
+        "max_tokens": 300,
+        "messages": [{"role": "user", "content": user_prompt}]
+    }).encode("utf-8")
+
+    req = urllib.request.Request(
+        "https://api.anthropic.com/v1/messages",
+        data=payload,
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "x-api-key": ANTHROPIC_API_KEY,
+            "anthropic-version": "2023-06-01",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+            text = "".join(
+                block.get("text", "") for block in body.get("content", [])
+                if block.get("type") == "text"
+            ).strip()
+            if not text:
+                return {"success": False, "error": "Empty response from Anthropic API"}
+            return {"success": True, "description": text}
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode("utf-8", errors="replace")
+        return {"success": False, "error": f"Anthropic API error {e.code}: {detail[:300]}"}
+    except Exception as e:
+        return {"success": False, "error": str(e)}
+
+
 def scrape_naver_images(query):
     photos = []
     search_q = f"{query} 작례"
@@ -480,7 +539,7 @@ class RealtimeCrawlerHandler(BaseHTTPRequestHandler):
     def end_headers(self):
         # Mandatory CORS headers for seamless browser access from file:/// or localhost
         self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
         super().end_headers()
 
@@ -502,7 +561,7 @@ class RealtimeCrawlerHandler(BaseHTTPRequestHandler):
                 "status": "online",
                 "service": "FRAME Camera & Lens Realtime Crawler Server",
                 "version": "1.0.0",
-                "endpoints": ["/api/health", "/api/search?q={query}"]
+                "endpoints": ["/api/health", "/api/search?q={query}", "POST /api/generate-description"]
             }
             self.wfile.write(json.dumps(resp, ensure_ascii=False).encode("utf-8"))
             return
@@ -531,6 +590,38 @@ class RealtimeCrawlerHandler(BaseHTTPRequestHandler):
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.end_headers()
                 self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+            return
+
+        self.send_response(404)
+        self.end_headers()
+
+    def do_POST(self):
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+
+        if path == "/api/generate-description":
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+                raw_body = self.rfile.read(length) if length else b"{}"
+                body = json.loads(raw_body.decode("utf-8") or "{}")
+            except Exception:
+                self.send_response(400)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(json.dumps({"success": False, "error": "Invalid JSON body"}).encode("utf-8"))
+                return
+
+            result = generate_ai_description(
+                brand=body.get("brand", ""),
+                title=body.get("title", ""),
+                category=body.get("category", ""),
+                condition=body.get("condition", ""),
+                price=body.get("price", ""),
+            )
+            self.send_response(200 if result.get("success") else 502)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(json.dumps(result, ensure_ascii=False).encode("utf-8"))
             return
 
         self.send_response(404)
