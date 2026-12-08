@@ -569,5 +569,10 @@ def run_server(port=PORT):
 
 
 if __name__ == "__main__":
-    port_arg = int(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1].isdigit() else PORT
+    if len(sys.argv) > 1 and sys.argv[1].isdigit():
+        port_arg = int(sys.argv[1])
+    elif os.environ.get("PORT", "").isdigit():
+        port_arg = int(os.environ["PORT"])
+    else:
+        port_arg = PORT
     run_server(port_arg)
