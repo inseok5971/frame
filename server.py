@@ -375,19 +375,20 @@ def generate_optical_brief(query):
     }
 
 
-ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "").strip()
-ANTHROPIC_MODEL = os.environ.get("ANTHROPIC_MODEL", "claude-3-5-haiku-20241022")
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.0-flash")
 
 
 def generate_ai_description(brand, title, category, condition, price):
     """
-    Calls the real Anthropic Messages API to write a listing description from the
-    seller's form fields. Requires ANTHROPIC_API_KEY to be set on the server —
-    if it isn't, this returns an explicit error instead of a canned fallback string,
-    so the UI never silently shows fake "AI-generated" text.
+    Calls the real Google Gemini API (generateContent) to write a listing
+    description from the seller's form fields. Requires GEMINI_API_KEY to be
+    set on the server — if it isn't, this returns an explicit error instead of
+    a canned fallback string, so the UI never silently shows fake "AI-generated"
+    text.
     """
-    if not ANTHROPIC_API_KEY:
-        return {"success": False, "error": "ANTHROPIC_API_KEY not configured on server"}
+    if not GEMINI_API_KEY:
+        return {"success": False, "error": "GEMINI_API_KEY not configured on server"}
 
     price_text = f"{int(price):,}원" if str(price).strip().isdigit() else str(price)
     user_prompt = (
@@ -401,34 +402,33 @@ def generate_ai_description(brand, title, category, condition, price):
     )
 
     payload = json.dumps({
-        "model": ANTHROPIC_MODEL,
-        "max_tokens": 300,
-        "messages": [{"role": "user", "content": user_prompt}]
+        "contents": [{"parts": [{"text": user_prompt}]}]
     }).encode("utf-8")
 
+    url = (
+        f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent"
+        f"?key={urllib.parse.quote(GEMINI_API_KEY)}"
+    )
     req = urllib.request.Request(
-        "https://api.anthropic.com/v1/messages",
+        url,
         data=payload,
         method="POST",
-        headers={
-            "Content-Type": "application/json",
-            "x-api-key": ANTHROPIC_API_KEY,
-            "anthropic-version": "2023-06-01",
-        },
+        headers={"Content-Type": "application/json"},
     )
     try:
         with urllib.request.urlopen(req, timeout=20) as resp:
             body = json.loads(resp.read().decode("utf-8"))
-            text = "".join(
-                block.get("text", "") for block in body.get("content", [])
-                if block.get("type") == "text"
-            ).strip()
+            candidates = body.get("candidates", [])
+            text = ""
+            if candidates:
+                parts = candidates[0].get("content", {}).get("parts", [])
+                text = "".join(p.get("text", "") for p in parts).strip()
             if not text:
-                return {"success": False, "error": "Empty response from Anthropic API"}
+                return {"success": False, "error": "Empty response from Gemini API"}
             return {"success": True, "description": text}
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", errors="replace")
-        return {"success": False, "error": f"Anthropic API error {e.code}: {detail[:300]}"}
+        return {"success": False, "error": f"Gemini API error {e.code}: {detail[:300]}"}
     except Exception as e:
         return {"success": False, "error": str(e)}
 
