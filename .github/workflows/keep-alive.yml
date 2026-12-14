@@ -2,30 +2,53 @@ name: Supabase 24/7 Keep-Alive
 
 on:
   schedule:
-    # Runs daily at 00:00 UTC (tighter margin than the 7-day inactivity window)
-    - cron: '0 0 * * *'
+    # Runs daily at 03:00 and 15:00 UTC to guarantee sufficient activity
+    - cron: '0 3,15 * * *'
   workflow_dispatch: # Allows manual trigger from GitHub Actions tab
 
 jobs:
   keep-alive:
     runs-on: ubuntu-latest
     steps:
-      - name: Query Supabase Database to reset inactivity timer
+      - name: Run Multi-Endpoint Supabase Activity (REST + Auth + Storage)
         run: |
-          echo "Sending real database query to Supabase PostgREST to reset 7-day inactivity timer..."
-          RESPONSE=$(curl -s -w "\nHTTP_STATUS:%{http_code}" \
-            -H "apikey: sb_publishable_iD4nbmFm3Ovzbm1lQlH_NQ_zWVUCFJW" \
-            -H "Authorization: Bearer sb_publishable_iD4nbmFm3Ovzbm1lQlH_NQ_zWVUCFJW" \
-            "https://uzmgwtucqyuhoyjwzdkw.supabase.co/rest/v1/products?select=id&limit=1") || true
+          API_KEY="sb_publishable_iD4nbmFm3Ovzbm1lQlH_NQ_zWVUCFJW"
+          BASE_URL="https://uzmgwtucqyuhoyjwzdkw.supabase.co"
 
-          echo "Database Query Response:"
-          echo "$RESPONSE"
+          echo "1. Querying inquiries table (non-empty) with exact count..."
+          curl -s -w "\nHTTP_STATUS:%{http_code}\n" \
+            -H "apikey: $API_KEY" \
+            -H "Authorization: Bearer $API_KEY" \
+            -H "Prefer: count=exact" \
+            "$BASE_URL/rest/v1/inquiries?select=id,status&limit=5" || true
 
-          # Also ping Auth endpoint
-          curl -s -o /dev/null -w "Auth Health Code: %{http_code}\n" \
-            -H "apikey: sb_publishable_iD4nbmFm3Ovzbm1lQlH_NQ_zWVUCFJW" \
-            "https://uzmgwtucqyuhoyjwzdkw.supabase.co/auth/v1/health" || true
+          echo "2. Querying profiles table (non-empty) with exact count..."
+          curl -s -w "\nHTTP_STATUS:%{http_code}\n" \
+            -H "apikey: $API_KEY" \
+            -H "Authorization: Bearer $API_KEY" \
+            -H "Prefer: count=exact" \
+            "$BASE_URL/rest/v1/profiles?select=id,role&limit=5" || true
 
-          # Never fail the job on a transient DNS/network error (e.g. project was
-          # paused and is still waking up) — this is a best-effort ping, not a check.
+          echo "3. Querying products table..."
+          curl -s -w "\nHTTP_STATUS:%{http_code}\n" \
+            -H "apikey: $API_KEY" \
+            -H "Authorization: Bearer $API_KEY" \
+            -H "Prefer: count=exact" \
+            "$BASE_URL/rest/v1/products?select=id&limit=5" || true
+
+          echo "4. Checking Auth settings & health..."
+          curl -s -o /dev/null -w "Auth Settings HTTP: %{http_code}\n" \
+            -H "apikey: $API_KEY" \
+            "$BASE_URL/auth/v1/settings" || true
+          curl -s -o /dev/null -w "Auth Health HTTP: %{http_code}\n" \
+            -H "apikey: $API_KEY" \
+            "$BASE_URL/auth/v1/health" || true
+
+          echo "5. Checking Storage endpoint..."
+          curl -s -o /dev/null -w "Storage HTTP: %{http_code}\n" \
+            -H "apikey: $API_KEY" \
+            -H "Authorization: Bearer $API_KEY" \
+            "$BASE_URL/storage/v1/bucket" || true
+
+          # Never fail the job on a transient DNS/network error
           exit 0
